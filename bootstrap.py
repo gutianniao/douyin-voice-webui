@@ -84,7 +84,8 @@ def fetch_file(directory, entry):
 
 def prepare_source(revision):
     repo = DATA / "upstream" / f"index-tts-{revision}"
-    if (repo / "indextts/infer_v2_modded.py").is_file():
+    stamp = repo / ".source-complete"
+    if stamp.is_file() and (repo / "indextts/infer_v2_modded.py").is_file():
         return repo
     repo.parent.mkdir(parents=True, exist_ok=True)
     archive = DATA / f"jarodmica-{revision}.zip"
@@ -102,6 +103,7 @@ def prepare_source(revision):
         source.extractall(repo.parent)
     if not (repo / "indextts/infer_v2_modded.py").is_file():
         raise FileNotFoundError(repo / "indextts/infer_v2_modded.py")
+    stamp.write_text(revision, encoding="ascii")
     return repo
 
 def prepare_python():
@@ -111,7 +113,9 @@ def prepare_python():
     if not python.is_file():
         command(sys.executable, "-m", "venv", venv)
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith(("PIP_", "UV_"))}
-    env.update(PIP_CONFIG_FILE=os.devnull, PIP_REQUIRE_VIRTUALENV="1", UV_NO_CONFIG="1",
+    env.pop("PYTHONHOME", None)
+    env.update(VIRTUAL_ENV=str(venv), PATH=str(python.parent) + os.pathsep + env.get("PATH", ""),
+               PIP_CONFIG_FILE=os.devnull, PIP_REQUIRE_VIRTUALENV="1", UV_NO_CONFIG="1",
                UV_CACHE_DIR=str(DATA / "uv-cache"), UV_LINK_MODE="copy")
     if not uv.is_file():
         command(python, "-m", "pip", "--disable-pip-version-check", "install", "--index-url", PYPI,
