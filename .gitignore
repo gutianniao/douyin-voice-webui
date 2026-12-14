@@ -1,0 +1,14 @@
+.venv/
+.runtime/
+models/
+outputs/
+__pycache__/
+*.py[cod]
+*.log
+*.pth
+*.pt
+*.bin
+*.safetensors
+*.wav
+*.mp3
+*.m4a
