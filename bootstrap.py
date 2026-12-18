@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,10 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / ".runtime"
 PYPI = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
 PART_SIZE = 64 * 1024 * 1024
+WINDOWS = os.name == "nt"
+CURL = "curl.exe" if WINDOWS else "curl"
+VENV_BIN = "Scripts" if WINDOWS else "bin"
+PYTHON_NAME = "python.exe" if WINDOWS else "python"
 
 def command(*args, **kwargs):
     return subprocess.run([os.fspath(arg) for arg in args], check=True, **kwargs)
@@ -34,7 +39,7 @@ def download_range(urls, path, start, stop):
     temporary = path.with_suffix(".part")
     for url in urls:
         result = subprocess.run(
-            ["curl.exe", "-fsSL", "--retry", "3", "--retry-delay", "2",
+            [CURL, "-fsSL", "--retry", "3", "--retry-delay", "2",
              "--connect-timeout", "15", "--max-time", "180", "--speed-time", "35",
              "--speed-limit", "8192", "--range", f"{start}-{stop}", "--max-filesize", str(size),
              "--output", str(temporary), "--write-out", "%{http_code}", url],
@@ -43,7 +48,7 @@ def download_range(urls, path, start, stop):
         if result.returncode == 0 and result.stdout == "206" and size_matches(temporary, size):
             temporary.replace(path)
             return
-    raise RuntimeError(f"Download stalled at byte range {start}-{stop}. Run start.cmd again to resume.")
+    raise RuntimeError(f"Download stalled at byte range {start}-{stop}. Rerun the launcher to resume.")
 
 def fetch_file(directory, entry):
     target = directory / entry["path"]
@@ -69,7 +74,7 @@ def fetch_file(directory, entry):
                     shutil.copyfileobj(source, output, length=2**20)
     else:
         for url in entry["urls"]:
-            result = subprocess.run(["curl.exe", "-fsSL", "--retry", "3", "--connect-timeout", "15",
+            result = subprocess.run([CURL, "-fsSL", "--retry", "3", "--connect-timeout", "15",
                                      "--max-time", "180", "--output", str(temporary), url])
             if result.returncode == 0 and size_matches(temporary, size):
                 break
@@ -77,7 +82,7 @@ def fetch_file(directory, entry):
         for part, _, _ in parts:
             part.unlink(missing_ok=True)
         temporary.unlink(missing_ok=True)
-        raise RuntimeError(f"Size or SHA-256 check failed for {entry['path']}. Run start.cmd to retry.")
+        raise RuntimeError(f"Size or SHA-256 check failed for {entry['path']}. Rerun the launcher to retry.")
     temporary.replace(target)
     for part, _, _ in parts:
         part.unlink()
@@ -92,7 +97,7 @@ def prepare_source(revision):
     if not archive.is_file():
         print("Downloading JarodMica IndexTTS source...", flush=True)
         temporary = archive.with_suffix(".download")
-        command("curl.exe", "-fLsS", "--retry", "3", "--connect-timeout", "15", "--max-time", "900",
+        command(CURL, "-fLsS", "--retry", "3", "--connect-timeout", "15", "--max-time", "900",
                 "--output", temporary, f"https://codeload.github.com/JarodMica/index-tts/zip/{revision}")
         with zipfile.ZipFile(temporary) as source:
             expected = f"{repo.name}/indextts/infer_v2_modded.py"
@@ -108,9 +113,10 @@ def prepare_source(revision):
 
 def prepare_python():
     venv = ROOT / ".venv"
-    python = venv / "Scripts/python.exe"
-    uv = venv / "Scripts/uv.exe"
-    if not python.is_file():
+    python = venv / VENV_BIN / PYTHON_NAME
+    uv = python.with_name("uv.exe" if WINDOWS else "uv")
+    new_venv = not python.is_file()
+    if new_venv:
         command(sys.executable, "-m", "venv", venv)
     env = {name: value for name, value in os.environ.items() if not name.upper().startswith(("PIP_", "UV_"))}
     env.pop("PYTHONHOME", None)
@@ -123,7 +129,7 @@ def prepare_python():
     requirements = ROOT / "requirements.txt"
     stamp = DATA / "installed-requirements"
     signature = sha256(requirements)
-    if not stamp.is_file() or stamp.read_text(encoding="ascii") != signature:
+    if new_venv or not stamp.is_file() or stamp.read_text(encoding="ascii") != signature:
         command(uv, "pip", "install", "--python", python, "--no-sources", "--default-index", PYPI,
                 "-r", requirements, env=env)
         command(uv, "pip", "check", "--python", python, env=env)
@@ -146,7 +152,7 @@ def assets(model_dir, checkpoint, manifest, reuse):
         for entry in files:
             if reuse:
                 if not size_matches(folder / entry["path"], entry["size"]):
-                    raise RuntimeError(f"Existing install is missing {entry['path']}. Run start.cmd --fresh to install a separate copy.")
+                    raise RuntimeError(f"Existing install is missing {entry['path']}. Rerun with --fresh to install a separate copy.")
             else:
                 fetch_file(folder, entry)
 
@@ -167,18 +173,30 @@ def main():
     parser.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically")
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--threads", type=int, default=10)
+    parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cpu",
+                        help="Use cuda:0 with the adjacent Windows .venv-gpu installation")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or args.threads < 1:
         parser.error("--port must be 1–65535 and --threads must be positive")
     if args.base and args.checkpoint:
         parser.error("--base and --checkpoint are mutually exclusive")
+    if sys.platform == "darwin" and platform.machine() != "arm64":
+        parser.error("macOS inference requires native Apple Silicon Python for PyTorch 2.8. The source can be edited on any Mac.")
+    if sys.version_info[:2] != (3, 10):
+        parser.error("Install and use Python 3.10 for this dependency set.")
+    if shutil.which(CURL) is None:
+        parser.error("curl is required to download the source and models.")
     DATA.mkdir(exist_ok=True)
 
     manifest = json.loads((ROOT / "model-files.json").read_text(encoding="utf-8"))
     run = ROOT.parent / "finetune/zheda-mao"
     parent_repo = ROOT.parent / "index-tts-jarodmica"
-    parent_python = ROOT.parent / ".venv-train/Scripts/python.exe"
-    reuse = not args.fresh and parent_python.is_file() and (parent_repo / "indextts/infer_v2_modded.py").is_file()
+    env_name = ".venv-gpu" if args.device == "cuda:0" else ".venv-train"
+    parent_python = ROOT.parent / env_name / VENV_BIN / PYTHON_NAME
+    reuse = (WINDOWS and not args.fresh and parent_python.is_file()
+             and (parent_repo / "indextts/infer_v2_modded.py").is_file())
+    if args.device == "cuda:0" and not reuse:
+        parser.error("CUDA requires the adjacent Windows IndexTTS 2 installation and .venv-gpu.")
 
     checkpoint = args.checkpoint
     if checkpoint is None and not args.base:
@@ -213,7 +231,8 @@ def main():
                NLTK_DATA=str(DATA / "nltk"), GRADIO_TEMP_DIR=str(DATA / "gradio"),
                MPLCONFIGDIR=str(DATA / "matplotlib"), GRADIO_ANALYTICS_ENABLED="False", PYTHONIOENCODING="utf-8")
     options = ["--repo", repo, "--checkpoint", checkpoint.resolve(), "--port", str(args.port),
-               "--threads", str(args.threads), "--variant", "base" if checkpoint == model_dir / "gpt.pth" else "finetuned"]
+               "--threads", str(args.threads), "--device", args.device,
+               "--variant", "base" if checkpoint == model_dir / "gpt.pth" else "finetuned"]
     if reference:
         options.extend(["--reference", reference.resolve()])
     if args.no_browser:

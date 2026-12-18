@@ -1,36 +1,64 @@
 # 抖音配音样本 · IndexTTS 2
 
-Windows 一键启动的本地配音网页。输入文字，提供一段参考音频，即可生成 WAV。可使用官方 IndexTTS 2 权重，也可加载已有的 IndexTTS 2 微调 GPT 权重。
+本地配音网页，支持官方 IndexTTS 2 和自备的 GPT 微调权重。生成后可试听、下载 WAV，也可以用附带的转写脚本生成 SRT。
 
-## 快速开始
+## 在 Mac 上接着编辑
 
-1. 安装 [64 位 Python 3.10](https://www.python.org/downloads/release/python-31011/)，安装时保留 Windows Python Launcher。建议留出至少 25 GB 磁盘空间。需要上传非 WAV 格式时，请先安装 FFmpeg 并加入 `PATH`。
-2. 在 GitHub 选择 **Code → Download ZIP**，把 ZIP 完整解压到本机。双击解压后的 `start.cmd`。首次运行会创建项目内的 `.venv`，用清华 PyPI 镜像安装 Python 依赖，然后下载 IndexTTS 2 源码和官方模型。首次下载约 9 GB，速度取决于网络。保留目录再运行可复用已有文件，以及大文件中已下载完的分段。
-3. 模型加载后会打开 [本地配音网页](http://127.0.0.1:7860/)。输入要朗读的文案，上传一段干净的单人参考音频，点击 **生成配音**。结果可在网页试听、下载，也会保存在项目的 `outputs` 文件夹。使用时请保留启动窗口。
-
-Python 包从[清华 PyPI 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/pypi/)安装。官方权重由 IndexTeam 及 Hugging Face 上的各辅助模型发布方提供。脚本校验下载文件的 SHA-256。网页仅监听 `127.0.0.1`，合成在本机 CPU 上进行，长文案耗时较长。 [IndexTeam 模型页](https://modelscope.cn/models/IndexTeam/IndexTTS-2)
-
-## 使用已有的微调模型
-
-在解压目录创建 `models` 文件夹，将自己的 IndexTTS 2 GPT 微调文件放为 `models\gpt-finetuned.pth`。如果希望网页自动使用某段参考音频，再将该音频放为 `models\reference.wav`。双击 `start.cmd` 后，网页标题会显示「微调版」。未放入微调文件时会加载官方底模，浏览器内仍可上传参考音频。
-
-也可在 PowerShell 指定文件或端口。双引号内请换成自己的路径。
-
-~~~powershell
-.\start.cmd --checkpoint "D:\models\my-gpt.pth" --reference "D:\audio\voice.wav"
-.\start.cmd --base --port 7862
+~~~sh
+git clone https://github.com/gutianniao/douyin-voice-webui.git
+cd douyin-voice-webui
+git switch -c your-feature
 ~~~
 
-如果把本仓库放在已有 `peiying_tts` 目录下，并且它的同级目录有 `index-tts-jarodmica` 和 `.venv-train`，脚本会复用已有安装。也会自动查找该项目当前的微调权重和参考音频。可用 `--fresh` 单独安装。
+用编辑器打开仓库目录。网页和情绪预设在 `webui.py`，环境准备与模型下载在 `bootstrap.py`，字幕导出在 `wav_to_srt.py`。
 
-## 常见问题
+### 在 Apple Silicon Mac 上启动
 
-- **7860 已在使用**。保留现有应用，用 `.\start.cmd --port 7862` 启动，并访问 [7862 的本地网页](http://127.0.0.1:7862/)。
-- **下载失败**。重新运行 `start.cmd`。校验通过的模型和已完成的大文件分段会复用。
-- **需要先安装环境**。运行 `.\start.cmd --prepare-only`，准备完成后再双击启动。
-- **启动后页面要求参考音频**。上传一段自己的音频，或将 WAV 存为 `models\reference.wav` 后重启。
-- **已有 IndexTTS 2.5**。本脚本中的微调 GPT 权重与 IndexTTS 2 配套。已经训练好的 2.5 权重需要使用对应版本的推理程序。
+用原生 arm64 终端和 Python 3.10。下面的命令使用 Homebrew 安装 Python 和音频解码工具。
+
+~~~sh
+brew install python@3.10 ffmpeg
+./start.sh
+~~~
+
+脚本在仓库内创建 `.venv`，从清华 PyPI 镜像安装依赖，再下载推理代码和模型。这套启动配置在 Mac 上选择 CPU。Intel Mac 可以继续编辑，当前 PyTorch 2.8 依赖集的 macOS 启动目标是 Apple Silicon。
+
+## 在 Windows 上启动
+
+安装 [64 位 Python 3.10](https://www.python.org/downloads/release/python-31011/)，保留 Windows Python Launcher。克隆仓库或解压 GitHub ZIP，双击 `start.cmd`。需要处理非 WAV 格式时，安装 FFmpeg 并加入 `PATH`。
+
+装过本项目的 Windows 电脑，如果仓库同级有 `index-tts-jarodmica` 和 `.venv-train`，启动时会复用该环境。已有配套 CUDA 环境 `.venv-gpu` 时可以运行 `.\start.cmd --device cuda:0 --port 7862`。使用 `--fresh` 可以建立独立的 CPU 环境。
+
+## 生成配音
+
+模型加载后打开 [本地配音网页](http://127.0.0.1:7860/)。填入文案、选取参考音频，点击「生成配音」。默认情绪跟随参考音频，也可以选激动、生气、开心、平静、惊讶、悲伤等预设。情绪强度默认 0.65，仅在选中预设时生效。输出保存在 `outputs/`。
+
+首次完整下载约 9 GB，建议预留 25 GB 磁盘空间。下载中断时重新运行启动脚本即可复用已完成的文件和分段。端口占用时可加 `--port 7862`。只准备环境时可加 `--prepare-only`。
+
+## 在另一台电脑上使用同一微调音色
+
+把原电脑上的 IndexTTS 2 GPT 微调权重和对应的参考录音复制到仓库内的 `models/` 目录，再运行所在系统的启动脚本。
+
+- `models/gpt-finetuned.pth` 是微调权重。未提供时，启动脚本会准备官方底模。
+- `models/reference.wav` 是可选的默认参考音频。也可以在网页上传。
+
+~~~sh
+./start.sh --checkpoint /path/to/gpt-finetuned.pth --reference /path/to/reference.wav
+~~~
+
+公开仓库包含可编辑源代码和模型下载清单。微调权重、参考录音和生成文件通过本地文件传输迁移。
+
+## 从 WAV 导出字幕
+
+启动脚本准备好 `.venv` 后，先安装可选字幕依赖。macOS 命令如下。Windows 使用 `.\.venv\Scripts\python.exe` 运行对应命令。
+
+~~~sh
+.venv/bin/python -m pip install --index-url https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple -r requirements-srt.txt
+.venv/bin/python wav_to_srt.py "/path/to/audio.wav"
+~~~
+
+字幕保存为 WAV 旁的 UTF-8 同名 `.srt`。省略 WAV 路径时，转换 `outputs/` 中最新的 WAV。首次使用时，脚本会按需下载 Whisper 权重。默认识别中文，英文可加 `--language en`。
 
 ## 上游项目
 
-本仓库包含启动脚本、网页和下载清单。模型和用户音频保存在本地。 [JarodMica 推理分支](https://github.com/JarodMica/index-tts/tree/4e62343587ec6a2663e195b1fe6811d3f44f1d8e) · [IndexTTS 官方项目](https://github.com/index-tts/index-tts) · [模型许可](https://modelscope.cn/models/IndexTeam/IndexTTS-2/file/view/master/LICENSE_ZH.txt)
+[JarodMica 推理分支](https://github.com/JarodMica/index-tts/tree/4e62343587ec6a2663e195b1fe6811d3f44f1d8e) · [IndexTTS 官方项目](https://github.com/index-tts/index-tts) · [模型许可](https://modelscope.cn/models/IndexTeam/IndexTTS-2/file/view/master/LICENSE_ZH.txt)
